@@ -55,9 +55,12 @@ class TranslationDatabase:
             
             logger.info(f"Connected to MongoDB: {self.db_name}")
             
-        except ConnectionFailure as e:
-            logger.error(f"Failed to connect to MongoDB: {str(e)}")
-            raise
+        except (ConnectionFailure, Exception) as e:
+            logger.warning(f"MongoDB not available: {str(e)}")
+            logger.warning(f"Running in standalone mode (no persistent storage)")
+            self.client = None
+            self.db = None
+            self.translations_collection = None
     
     def disconnect(self):
         """Close MongoDB connection"""
@@ -90,6 +93,10 @@ class TranslationDatabase:
         Returns:
             Document ID
         """
+        if self.translations_collection is None:
+            logger.warning(f"MongoDB not available, translation not saved: {translation_id}")
+            return translation_id
+            
         document = {
             'translation_id': translation_id,
             'original_text': original_text,
@@ -121,6 +128,10 @@ class TranslationDatabase:
         Returns:
             Translation document or None if not found
         """
+        if self.translations_collection is None:
+            logger.warning(f"MongoDB not available, cannot retrieve translation: {translation_id}")
+            return None
+            
         try:
             document = self.translations_collection.find_one(
                 {'translation_id': translation_id}
@@ -155,6 +166,10 @@ class TranslationDatabase:
         Returns:
             List of translation documents
         """
+        if self.translations_collection is None:
+            logger.warning(f"MongoDB not available, cannot retrieve user translations")
+            return []
+            
         try:
             cursor = self.translations_collection.find(
                 {'user_id': user_id}
@@ -188,6 +203,10 @@ class TranslationDatabase:
         Returns:
             True if update successful, False otherwise
         """
+        if self.translations_collection is None:
+            logger.warning(f"MongoDB not available, status not updated: {translation_id}")
+            return False
+            
         update_data = {
             'status': status,
             'updated_at': datetime.utcnow()
@@ -220,6 +239,10 @@ class TranslationDatabase:
         Returns:
             Dictionary with statistics
         """
+        if self.translations_collection is None:
+            logger.warning(f"MongoDB not available, cannot retrieve stats")
+            return {'total_translations': 0, 'completed': 0, 'failed': 0, 'success_rate': 0}
+            
         try:
             total = self.translations_collection.count_documents({})
             completed = self.translations_collection.count_documents({'status': 'completed'})

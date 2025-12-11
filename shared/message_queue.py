@@ -47,8 +47,9 @@ class MessageQueue:
             logger.info(f"Connected to Redis message queue")
             
         except redis.ConnectionError as e:
-            logger.error(f"Failed to connect to Redis: {str(e)}")
-            raise
+            logger.warning(f"Redis not available: {str(e)}")
+            logger.warning(f"Running in standalone mode (no message queue)")
+            self.redis_client = None
     
     def disconnect(self):
         """Close Redis connection"""
@@ -105,6 +106,9 @@ class MessageQueue:
     
     def _publish_message(self, channel: str, message: Dict[str, Any]) -> bool:
         """Internal method to publish message to Redis channel"""
+        if not self.redis_client:
+            logger.warning(f"Redis not available, message not published: {channel}")
+            return False
         message_json = json.dumps(message)
         subscribers = self.redis_client.publish(channel, message_json)
         logger.debug(f"Message published to {channel}, {subscribers} subscribers")
@@ -187,7 +191,14 @@ class MessageQueue:
             callback: Callback function
         """
         try:
-            self.pubsub = self.redis_client.pubsub()
+            # Create dedicated client for pubsub without timeout
+            pubsub_client = redis.from_url(
+                self.redis_url,
+                decode_responses=True,
+                socket_timeout=None,  # No timeout for pubsub
+                socket_connect_timeout=5
+            )
+            self.pubsub = pubsub_client.pubsub()
             self.pubsub.subscribe(channel)
             
             logger.info(f"Subscribed to channel: {channel}")

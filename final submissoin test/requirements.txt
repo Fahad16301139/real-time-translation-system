@@ -1,0 +1,21 @@
+# Core Framework
+flask==3.0.0
+flask-cors==4.0.0
+flask-jwt-extended==4.6.0
+flask-limiter==3.5.0
+
+# Message Queue & Database
+redis==5.0.1
+pymongo==4.6.1
+
+# Translation
+transformers==4.36.2
+torch==2.5.1
+
+# HTTP Client
+requests==2.31.0
+
+# Utilities
+python-dotenv==1.0.0
+tenacity==8.2.3
+

@@ -1,0 +1,47 @@
+========================================
+HOW TO START THE DISTRIBUTED SYSTEM
+========================================
+
+STEP 1: Start Redis in WSL
+---------------------------
+redis-server --daemonize yes
+redis-cli ping
+(Should return PONG)
+
+
+STEP 2: Open 3 PowerShell Windows
+----------------------------------
+
+IN EACH WINDOW, RUN THIS FIRST:
+cd "C:\distributed system project"
+.\setup_env.ps1
+
+
+THEN RUN:
+
+TERMINAL 1 (Text Ingestion Service):
+python services/text_ingestion_service.py
+
+
+TERMINAL 2 (Translation Service):
+python services/translation_service.py
+
+
+TERMINAL 3 (Feedback Service):
+python services/feedback_service.py
+
+
+STEP 3: Test the System
+------------------------
+Open browser: http://localhost:5001/translate
+
+Username: demo_user
+Password: demo_password
+
+Or test with:
+python test_api.py
+
+
+========================================
+SIMPLE! RUN setup_env.ps1 ONCE PER WINDOW
+========================================

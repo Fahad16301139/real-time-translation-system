@@ -3,6 +3,11 @@ Real-Time Feedback Service
 Sends translated text back to users in real-time
 Implements Observer Pattern to monitor translation completion
 """
+import sys
+import os
+# Add parent directory to path
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 import logging
 import threading
 import time
@@ -44,8 +49,16 @@ pending_translations: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
 
 class RealTimeFeedbackObserver(FeedbackObserver):
     """
-    Custom Feedback Observer that delivers translations in real-time.
-    Implements the Observer Pattern.
+    OBSERVER PATTERN IMPLEMENTATION
+    This class "observes" translation completions and notifies users
+    
+    HOW IT WORKS:
+    1. Translation Service completes a translation
+    2. Translation Service notifies this observer
+    3. This observer stores the result for the user
+    4. User's browser can then retrieve it
+    
+    This is a key design pattern in distributed systems!
     """
     
     def __init__(self, name: str = "RealTimeFeedbackObserver"):
@@ -53,27 +66,31 @@ class RealTimeFeedbackObserver(FeedbackObserver):
     
     def deliver_feedback(self, data: Dict[str, Any]) -> None:
         """
-        Deliver translation feedback to user.
-        Stores completed translations for the user to retrieve.
+        Called automatically when a translation completes (Observer Pattern)
+        Stores the completed translation so user can retrieve it
+        
+        Args:
+            data: Translation result with all details
         """
         user_id = data.get('user_id')
         translation_id = data.get('translation_id')
         
         logger.info(f"Delivering feedback for translation {translation_id} to user {user_id}")
         
-        # Store the completed translation for the user
+        # Store the completed translation in memory for this user
+        # In production, use Redis or WebSocket instead of in-memory storage
         if user_id:
             pending_translations[user_id].append(data)
             
-            # Keep only last 100 translations per user
+            # Keep only last 100 translations per user (prevent memory overflow)
             if len(pending_translations[user_id]) > 100:
                 pending_translations[user_id] = pending_translations[user_id][-100:]
         
-        # In a production system, you would:
-        # - Send via WebSocket to connected clients
-        # - Send push notification
-        # - Trigger webhook
-        # - Emit Server-Sent Event (SSE)
+        # In a real production system, you would:
+        # - Send via WebSocket to connected browser (real-time push)
+        # - Send push notification to mobile app
+        # - Trigger webhook to external system
+        # - Emit Server-Sent Event (SSE) for live updates
 
 
 # Create and attach the feedback observer
@@ -83,26 +100,41 @@ translation_subject.attach(feedback_observer)
 
 def start_result_listener():
     """
-    Start listening for translation results from message queue.
-    Runs in a separate thread.
+    Start background thread to listen for completed translations from Redis
+    This runs continuously in the background waiting for Translation Service to publish results
     """
     def listen():
+        """
+        Background thread function - listens to Redis channel "translation_results"
+        """
         logger.info("Feedback service listening for translation results")
         
         def handle_result(data: Dict[str, Any]):
-            """Handle translation result from queue"""
+            """
+            Called when Translation Service publishes a completed translation
+            
+            FLOW:
+            1. Translation Service finishes translating
+            2. Publishes to Redis "translation_results" channel
+            3. This function receives it
+            4. Notifies all observers (Observer Pattern)
+            5. Observers store it for user to retrieve
+            """
             translation_id = data.get('translation_id')
             logger.info(f"Received translation result: {translation_id}")
             
-            # Notify the observer (Observer Pattern)
+            # Notify all observers that translation is done (Observer Pattern)
+            # This triggers deliver_feedback() in RealTimeFeedbackObserver
             translation_subject.translation_completed(data)
         
+        # Subscribe to Redis channel and wait for messages
         try:
             message_queue.subscribe_to_results(handle_result)
         except Exception as e:
             logger.error(f"Error in result listener: {str(e)}")
             time.sleep(5)  # Wait before attempting to reconnect
     
+    # Create background thread (daemon = dies when main program exits)
     listener_thread = threading.Thread(target=listen)
     listener_thread.daemon = True
     listener_thread.start()
@@ -125,16 +157,23 @@ def health():
 @feedback_rate_limit(limiter)
 def get_feedback(translation_id):
     """
-    Get real-time feedback for a specific translation.
-    This endpoint can be polled by clients for updates.
+    ENDPOINT: Get feedback/result for a specific translation
+    Alternative to polling Text Ingestion Service
+    Browser can call this to check if translation is done
+    
+    SEARCHES IN 2 PLACES:
+    1. In-memory cache (fast, for recently completed)
+    2. MongoDB database (slower, for older translations)
     """
     current_user = get_jwt_identity()
     
-    # Check user's pending translations
+    # STEP 1: Check in-memory pending translations (fastest)
+    # These are translations that just completed and observer stored
     user_translations = pending_translations.get(current_user, [])
     
     for translation in user_translations:
         if translation.get('translation_id') == translation_id:
+            # Found it in memory! Return immediately
             return jsonify({
                 'translation_id': translation_id,
                 'status': 'completed',
@@ -145,7 +184,7 @@ def get_feedback(translation_id):
                 'metadata': translation.get('metadata', {})
             }), 200
     
-    # If not in pending, check database
+    # STEP 2: Not in memory, check MongoDB database
     translation = db.get_translation(translation_id)
     
     if not translation:
@@ -154,7 +193,7 @@ def get_feedback(translation_id):
             'message': 'Translation not found'
         }), 404
     
-    # Check authorization
+    # Security: Check user owns this translation
     if translation.get('user_id') != current_user:
         return jsonify({
             'error': 'Unauthorized',
@@ -163,12 +202,14 @@ def get_feedback(translation_id):
     
     status = translation.get('status', 'pending')
     
+    # Build response based on status
     response = {
         'translation_id': translation_id,
-        'status': status
+        'status': status  # 'pending', 'processing', 'completed', or 'failed'
     }
     
     if status == 'completed':
+        # Include the translated text
         response.update({
             'original_text': translation.get('original_text'),
             'translated_text': translation.get('translated_text'),
@@ -176,6 +217,7 @@ def get_feedback(translation_id):
             'target_language': translation.get('target_language')
         })
     elif status == 'failed':
+        # Include error message
         response['error_message'] = translation.get('error_message')
     
     return jsonify(response), 200
@@ -274,8 +316,15 @@ def stream_feedback(translation_id):
 @jwt_required()
 def observer_stats():
     """
-    Get statistics about the observer pattern implementation.
-    Shows how many observers are attached and translations processed.
+    ENDPOINT: Get statistics about Observer Pattern implementation
+    Shows how the system is working internally
+    Useful for debugging and demonstrating design patterns in presentation
+    
+    Returns:
+    - How many observers are watching
+    - Names of observers
+    - How many translations processed
+    - Recent translations
     """
     return jsonify({
         'observers_attached': len(translation_subject._observers),

@@ -3,6 +3,7 @@ Rate Limiting Module
 Prevents overload and abuse of the translation service
 """
 import logging
+from flask import request
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from config import config
